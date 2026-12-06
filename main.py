@@ -23,9 +23,11 @@ from model_pipeline import (
     AGE_MAPPING,
     AVAILABLE_MODELS,
     GENDER_MAPPING,
+    MLFLOW_TRACKING_URI,
     clean_and_engineer,
     evaluate_model,
     load_model,
+    log_to_mlflow,
     prepare_data,
     save_model,
     train_model,
@@ -197,6 +199,40 @@ def predict(model, X, n_samples: int = 5) -> pd.DataFrame:
     print("\nPrédictions :")
     print(output.to_string())
     return output
+
+
+def track(model, splits, model_name: str) -> str:
+    """Enregistre l'exécution (paramètres, métriques, modèle) dans MLflow.
+
+    Args:
+        model: pipeline entraîné.
+        splits: (X_train, X_val, X_test, y_train, y_val, y_test).
+        model_name: nom du modèle.
+    Returns:
+        Identifiant du run MLflow.
+    """
+    X_train, X_val, X_test, _, y_val, y_test = splits
+    run_id = log_to_mlflow(model, model_name, X_val, y_val, X_test, y_test, len(X_train))
+    print(f"[MLflow] exécution enregistrée : {run_id}")
+    return run_id
+
+
+def start_mlflow_ui(host: str = "127.0.0.1", port: int = 5000) -> None:
+    """Lance l'interface web MLflow (backend SQLite). Bloque jusqu'à Ctrl+C."""
+    command = [
+        sys.executable,
+        "-m",
+        "mlflow",
+        "ui",
+        "--backend-store-uri",
+        MLFLOW_TRACKING_URI,
+        "--host",
+        host,
+        "--port",
+        str(port),
+    ]
+    print(f"[MLflow] {' '.join(command)}  ->  http://127.0.0.1:{port}")
+    subprocess.run(command, cwd=BASE_DIR, check=False)  # nosec B603 - arguments fixes
 
 
 def predict_features(model, features: dict) -> dict:

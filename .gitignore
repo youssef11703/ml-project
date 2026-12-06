@@ -7,3 +7,5 @@ repo/
 diabetic_data.csv
 *:Zone.Identifier
 *.log
+mlflow.db
+mlruns/
