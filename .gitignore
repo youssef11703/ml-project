@@ -5,3 +5,5 @@ __pycache__/
 models/*.joblib
 repo/
 diabetic_data.csv
+*:Zone.Identifier
+*.log

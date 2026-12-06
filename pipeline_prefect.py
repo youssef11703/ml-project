@@ -2,7 +2,7 @@
 pipeline_prefect.py — orchestration du pipeline ML avec Prefect (Atelier 3).
 
 Tasks  : une par étape, chacune appelle une fonction de main.py.
-Flows  : install, code, train, evaluate, all.
+Flows  : install, code, train, evaluate, api, all.
 
 Lancement :
     python pipeline_prefect.py --flow all
@@ -10,6 +10,7 @@ Lancement :
     python pipeline_prefect.py --flow evaluate
     python pipeline_prefect.py --flow code
     python pipeline_prefect.py --flow install
+    python pipeline_prefect.py --flow api            (API sur http://127.0.0.1:8000/docs)
 """
 
 import argparse
@@ -97,6 +98,12 @@ def evaluate_model_task(model, splits, model_name: str):
     return ml.evaluate(model, X_val, y_val, X_test, y_test, model_name)
 
 
+@task(name="start_api", **TASK_OPTIONS)
+def start_api_task(host: str, port: int) -> None:
+    """Lance l'API FastAPI (app.py) avec uvicorn. Bloque jusqu'à Ctrl+C."""
+    ml.start_api(host, port)
+
+
 @task(name="predict", **TASK_OPTIONS)
 def predict_task(model, splits, n_samples: int = 5):
     """Prédiction sur quelques exemples du jeu de test."""
@@ -157,6 +164,12 @@ def evaluate_flow(
     return evaluate_model_task(model, splits, model_name)
 
 
+@flow(name="api", log_prints=True)
+def api_flow(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Lance l'API de prédiction (le modèle doit être entraîné et sauvegardé)."""
+    start_api_task(host, port)
+
+
 @flow(name="all", log_prints=True)
 def all_flow(
     data_path: str = ml.DEFAULT_DATA,
@@ -194,7 +207,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--flow",
         default="all",
-        choices=["all", "train", "entrainement", "evaluate", "code", "install"],
+        choices=["all", "train", "entrainement", "evaluate", "code", "install", "api"],
         help="flow à lancer ('entrainement' est un alias de 'train')",
     )
     parser.add_argument("--data", default=ml.DEFAULT_DATA, help="chemin du CSV")
@@ -204,6 +217,8 @@ def parse_args() -> argparse.Namespace:
         "--skip-install", action="store_true", help="ne pas réinstaller les dépendances"
     )
     parser.add_argument("--repo-url", default=None, help="dépôt git à cloner (Étape 06)")
+    parser.add_argument("--host", default="127.0.0.1", help="adresse d'écoute de l'API")
+    parser.add_argument("--port", type=int, default=8000, help="port de l'API")
     return parser.parse_args()
 
 
@@ -219,6 +234,8 @@ def main() -> None:
         train_flow(args.data, args.model, args.model_path)
     elif flow_name == "evaluate":
         evaluate_flow(args.data, args.model, args.model_path)
+    elif flow_name == "api":
+        api_flow(args.host, args.port)
     else:
         all_flow(
             data_path=args.data,

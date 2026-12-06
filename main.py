@@ -20,7 +20,10 @@ from pathlib import Path
 import pandas as pd
 
 from model_pipeline import (
+    AGE_MAPPING,
     AVAILABLE_MODELS,
+    GENDER_MAPPING,
+    clean_and_engineer,
     evaluate_model,
     load_model,
     prepare_data,
@@ -31,8 +34,43 @@ from model_pipeline import (
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATA = str(BASE_DIR / "diabetic_data.csv")
 # Les étapes qualité / sécurité ne ciblent QUE les fichiers du projet
-PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
+PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py", "app.py"]
 LINE_LENGTH = "100"
+
+
+# fmt: off
+MEDICATION_COLS = [
+    "metformin", "repaglinide", "nateglinide", "chlorpropamide", "glimepiride",
+    "acetohexamide", "glipizide", "glyburide", "tolbutamide", "pioglitazone",
+    "rosiglitazone", "acarbose", "miglitol", "troglitazone", "tolazamide", "examide",
+    "citoglipton", "insulin", "glyburide-metformin", "glipizide-metformin",
+    "glimepiride-pioglitazone", "metformin-rosiglitazone", "metformin-pioglitazone",
+]
+# Variables à fournir obligatoirement à l'API
+REQUIRED_FEATURES = [
+    "age", "gender", "time_in_hospital", "num_lab_procedures", "num_procedures",
+    "num_medications", "number_outpatient", "number_emergency", "number_inpatient",
+    "number_diagnoses", "diag_1",
+]
+# fmt: on
+# Variables facultatives et leur valeur par défaut (convention du CSV d'origine)
+DEFAULT_FEATURES = {
+    "race": "?",
+    "payer_code": "?",
+    "medical_specialty": "?",
+    "diag_2": "?",
+    "diag_3": "?",
+    "admission_type_id": 1,
+    "discharge_disposition_id": 1,
+    "admission_source_id": 1,
+    "max_glu_serum": None,
+    "A1Cresult": None,
+    "change": "No",
+    "diabetesMed": "No",
+    **{medication: "No" for medication in MEDICATION_COLS},
+}
+ALL_FEATURES = REQUIRED_FEATURES + list(DEFAULT_FEATURES)
+PREDICTION_LABELS = {0: "Pas de réadmission sous 30 jours", 1: "Réadmission sous 30 jours"}
 
 
 def default_model_path(model_name: str) -> str:
@@ -159,6 +197,57 @@ def predict(model, X, n_samples: int = 5) -> pd.DataFrame:
     print("\nPrédictions :")
     print(output.to_string())
     return output
+
+
+def predict_features(model, features: dict) -> dict:
+    """Prédit la réadmission <30 j pour UN patient décrit par ses caractéristiques brutes.
+
+    Les noms et valeurs sont ceux du CSV d'origine (ex. age='[70-80)', gender='Female').
+    Les variables facultatives absentes prennent leur valeur par défaut.
+
+    Args:
+        model: pipeline entraîné (retourné par `load`).
+        features: dictionnaire {variable: valeur}.
+    Returns:
+        {'prediction': 0|1, 'label': str, 'probability_readmission_30j': float}
+    Raises:
+        ValueError: variable inconnue, manquante ou valeur invalide.
+    """
+    unknown = sorted(set(features) - set(ALL_FEATURES))
+    if unknown:
+        raise ValueError(f"Variables inconnues : {unknown}")
+    missing = [name for name in REQUIRED_FEATURES if name not in features]
+    if missing:
+        raise ValueError(f"Variables obligatoires manquantes : {missing}")
+    if features["age"] not in AGE_MAPPING:
+        raise ValueError(f"age invalide : choisir parmi {list(AGE_MAPPING)}")
+    if features["gender"] not in GENDER_MAPPING:
+        raise ValueError(f"gender invalide : choisir parmi {list(GENDER_MAPPING)}")
+
+    record = {**DEFAULT_FEATURES, **features}
+    for name in ("max_glu_serum", "A1Cresult"):
+        if record[name] == "None":  # 'None' = test non réalisé dans le CSV d'origine
+            record[name] = None
+
+    X = clean_and_engineer(pd.DataFrame([record]))
+    X = X.reindex(columns=list(model.feature_names_in_))
+    if X.isna().any().any():
+        raise ValueError("Valeur invalide : certaines variables n'ont pas pu être interprétées.")
+
+    prediction = int(model.predict(X)[0])
+    result = {"prediction": prediction, "label": PREDICTION_LABELS[prediction]}
+    if hasattr(model, "predict_proba"):
+        result["probability_readmission_30j"] = round(float(model.predict_proba(X)[0, 1]), 4)
+    return result
+
+
+def start_api(host: str = "127.0.0.1", port: int = 8000, reload: bool = False) -> None:
+    """Lance l'API FastAPI (app.py) avec uvicorn. Bloque jusqu'à Ctrl+C."""
+    command = [sys.executable, "-m", "uvicorn", "app:app", "--host", host, "--port", str(port)]
+    if reload:
+        command.append("--reload")
+    print(f"[API] {' '.join(command)}  ->  http://127.0.0.1:{port}/docs")
+    subprocess.run(command, cwd=BASE_DIR, check=False)  # nosec B603 - arguments fixes, sans shell
 
 
 # --------------------------------------------------------------------------- #
